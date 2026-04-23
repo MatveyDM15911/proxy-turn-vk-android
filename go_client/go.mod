@@ -1,6 +1,6 @@
 module wg-turn-client
 
-go 1.26
+go 1.19
 
 require (
 	github.com/bogdanfinn/fhttp v0.6.8

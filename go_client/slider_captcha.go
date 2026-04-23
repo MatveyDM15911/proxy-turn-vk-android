@@ -25,6 +25,7 @@ import (
 const (
 	captchaDebugInfo      = "1d3e9babfd3a74f4588bf90cf5c30d3e8e89a0e2a4544da8de8bbf4d78a32f5c"
 	sliderCaptchaType     = "slider"
+	checkboxCaptchaType   = "checkbox"
 	defaultSliderAttempts = 4
 )
 
@@ -246,6 +247,18 @@ func callCaptchaNotRobotWithSliderPOC(
 		}
 		session.requestEndSession()
 		return initialCheck.SuccessToken, nil
+	}
+
+	// Проверяем, есть ли капча в виде чекбокса
+	checkboxSettings, hasCheckbox := settingsResp.SettingsByType[checkboxCaptchaType]
+	if hasCheckbox && initialCheck.Status != "OK" {
+		log.Printf("[КАПЧА RJS] Обнаружена новая капча-чекбокс, пробуем решить...")
+		successToken, err := tryCheckboxCaptcha(checkboxSettings, session)
+		if err == nil && successToken != "" {
+			log.Printf("[КАПЧА RJS] Чекбокс решен успешно ✓")
+			return successToken, nil
+		}
+		log.Printf("[КАПЧА RJS] Не удалось решить чекбокс автоматически: %v", err)
 	}
 
 	sliderSettings, hasSlider := settingsResp.SettingsByType[sliderCaptchaType]
@@ -903,4 +916,69 @@ func describeCaptchaTypes(settingsByType map[string]string) string {
 	}
 	sort.Strings(types)
 	return strings.Join(types, ",")
+}
+
+// tryCheckboxCaptcha пытается решить капчу в виде чекбокса "Я не робот"
+func tryCheckboxCaptcha(checkboxSettings string, session *captchaNotRobotSession) (string, error) {
+	log.Printf("[КАПЧА RJS] Отправка запроса на проверку чекбокса...")
+	
+	// Для капчи-чекбокса нам нужно отправить правильный cursor и answer
+	// Генерируем реалистичные данные движения мыши к чекбоксу
+	cursor := generateCheckboxCursor()
+	answer := base64.StdEncoding.EncodeToString([]byte("{}"))
+	
+	result, err := session.requestCheck(cursor, answer)
+	if err != nil {
+		return "", fmt.Errorf("checkbox check failed: %w", err)
+	}
+	
+	if result.Status == "OK" {
+		if result.SuccessToken == "" {
+			return "", fmt.Errorf("success_token not found in checkbox response")
+		}
+		return result.SuccessToken, nil
+	}
+	
+	return "", fmt.Errorf("checkbox check status: %s", result.Status)
+}
+
+// generateCheckboxCursor генерирует реалистичное движение мыши к чекбоксу и клик
+func generateCheckboxCursor() string {
+	type cursorPoint struct {
+		X int   `json:"x"`
+		Y int   `json:"y"`
+		T int64 `json:"t"`
+	}
+	
+	// Начальная позиция (примерно центр страницы)
+	startX := 960
+	startY := 540
+	
+	// Позиция чекбокса (примерно, как в веб-версии)
+	checkboxX := 500
+	checkboxY := 400
+	
+	startTime := time.Now().Add(-800 * time.Millisecond).UnixMilli()
+	
+	points := make([]cursorPoint, 0, 8)
+	
+	// Добавляем точки траектории движения мыши к чекбоксу
+	for step := 0; step < 8; step++ {
+		// Интерполяция с небольшим случайным отклонением для реалистичности
+		t := float64(step) / 7.0
+		x := startX + int(float64(checkboxX-startX)*t) + (step%2 - 1)
+		y := startY + int(float64(checkboxY-startY)*t) + (step%3 - 1)
+		
+		points = append(points, cursorPoint{
+			X: x,
+			Y: y,
+			T: startTime + int64(step*100),
+		})
+	}
+	
+	data, err := json.Marshal(points)
+	if err != nil {
+		return "[]"
+	}
+	return string(data)
 }
